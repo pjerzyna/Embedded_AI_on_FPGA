@@ -6,9 +6,12 @@ Key guarantees:
 2. Reconstructs relative mid-price path inside RTH via cumsum(-prev_mid) with
    delta[0] = 0.0 (preventing pre-market jump artifact).
 3. Computes strictly causal features (depend only on ticks <= t).
+   - "compact64": 64 hardware-friendly features (40 base LOB levels + L1–L5
+     spreads + L1–L10 OBI + cumulative Bid/Ask volumes + short-term time diffs).
+     Divisible by 8, 16, 32, 64 for Vitis HLS folding; no slow w=50/100 windows.
    - "full96": 96 scale-robust microstructure features (divisible by 8 & 16 for
      Vitis HLS dimension-aware mixed-factor folding).
-   - "raw40": 40 raw LOB price/volume levels (for feature ablation vs full96).
+   - "raw40": 40 raw LOB price/volume levels (for feature ablation).
 """
 
 from __future__ import annotations
@@ -237,10 +240,91 @@ def extract_features_full96(rth: pd.DataFrame) -> Tuple[np.ndarray, list[str]]:
     return feats, names
 
 
-def extract_features(rth: pd.DataFrame, feature_set: str = "full96") -> Tuple[np.ndarray, list[str]]:
-    """Dispatch feature extractor by name ('full96' or 'raw40')."""
+def extract_features_compact64(rth: pd.DataFrame) -> Tuple[np.ndarray, list[str]]:
+    """Extract 64 strictly causal, FPGA-friendly microstructure features.
+
+    Breakdown (total = 64, divisible by 8/16/32/64 for Vitis HLS folding):
+      Group 1 (40): centered bid_price_1..10, ask_price_1..10,
+                    log1p(bid_volume_1..10), log1p(ask_volume_1..10)
+      Group 2 ( 5): explicit spreads L1..L5 (ask_price_i - bid_price_i)
+      Group 3 (10): Order Book Imbalance L1..L10: (Vb_i - Va_i) / (Vb_i + Va_i)
+      Group 4 ( 5): log1p cumulative Bid/Ask volumes at L5 & L10 (4) + cum_obi_10 (1)
+      Group 5 ( 4): short-term causal time diffs normalized by spread_1:
+                    mid_diff_1, mid_diff_5, mid_diff_10 + log1p(dt_us)
+    """
+    n = len(rth)
+    bid_p = rth[[f"bid_price_{i}" for i in range(1, 11)]].to_numpy(dtype=np.float64)
+    ask_p = rth[[f"ask_price_{i}" for i in range(1, 11)]].to_numpy(dtype=np.float64)
+    bid_v = rth[[f"bid_volume_{i}" for i in range(1, 11)]].to_numpy(dtype=np.float64)
+    ask_v = rth[[f"ask_volume_{i}" for i in range(1, 11)]].to_numpy(dtype=np.float64)
+    ts_ns = rth["timestamp_ns"].to_numpy(dtype=np.int64)
+    prev_mid = rth["prev_mid"].to_numpy(dtype=np.float64)
+
+    deltas = -prev_mid.copy()
+    deltas[0] = 0.0
+    spread_1 = np.maximum(ask_p[:, 0] - bid_p[:, 0], EPS)
+
+    feat_list: list[np.ndarray] = []
+    names: list[str] = []
+
+    # --- Group 1 (40): base LOB levels (centered prices + log-compressed volumes) ---
+    feat_list.append(bid_p)
+    names.extend([f"bid_price_{i}" for i in range(1, 11)])
+    feat_list.append(ask_p)
+    names.extend([f"ask_price_{i}" for i in range(1, 11)])
+    feat_list.append(np.log1p(np.maximum(bid_v, 0.0)))
+    names.extend([f"log_bid_vol_{i}" for i in range(1, 11)])
+    feat_list.append(np.log1p(np.maximum(ask_v, 0.0)))
+    names.extend([f"log_ask_vol_{i}" for i in range(1, 11)])
+
+    # --- Group 2 (5): explicit spreads L1..L5 ---
+    spreads_5 = ask_p[:, :5] - bid_p[:, :5]
+    feat_list.append(spreads_5)
+    names.extend([f"spread_{i}" for i in range(1, 6)])
+
+    # --- Group 3 (10): Order Book Imbalance L1..L10 ---
+    obi_10 = (bid_v - ask_v) / (bid_v + ask_v + EPS)
+    feat_list.append(obi_10)
+    names.extend([f"obi_lvl_{i}" for i in range(1, 11)])
+
+    # --- Group 4 (5): cumulative Bid/Ask volumes (L5, L10) + cumulative OBI L10 ---
+    cum_bid_v = np.cumsum(bid_v, axis=1)
+    cum_ask_v = np.cumsum(ask_v, axis=1)
+    for k in (5, 10):
+        feat_list.append(np.log1p(np.maximum(cum_bid_v[:, k - 1], 0.0))[:, None])
+        names.append(f"log_cum_bid_vol_{k}")
+        feat_list.append(np.log1p(np.maximum(cum_ask_v[:, k - 1], 0.0))[:, None])
+        names.append(f"log_cum_ask_vol_{k}")
+    cum_obi_10 = (cum_bid_v[:, 9] - cum_ask_v[:, 9]) / (cum_bid_v[:, 9] + cum_ask_v[:, 9] + EPS)
+    feat_list.append(cum_obi_10[:, None])
+    names.append("cum_obi_10")
+
+    # --- Group 5 (4): short-term causal time differences (1, 5, 10 ticks) + inter-tick dt ---
+    feat_list.append((deltas / spread_1)[:, None])
+    names.append("mid_diff_1_norm")
+    for w in (5, 10):
+        feat_list.append((_causal_rolling_sum(deltas, w) / spread_1)[:, None])
+        names.append(f"mid_diff_{w}_norm")
+
+    dt_us = np.zeros(n, dtype=np.float64)
+    dt_us[1:] = np.maximum((ts_ns[1:] - ts_ns[:-1]) / 1e3, 0.0)
+    feat_list.append(np.log1p(dt_us)[:, None])
+    names.append("log_dt_us")
+
+    feats = np.concatenate(feat_list, axis=1).astype(np.float32)
+    assert feats.shape == (n, 64), f"Expected 64 features, got {feats.shape[1]}"
+    assert len(names) == 64, f"Expected 64 names, got {len(names)}"
+    return feats, names
+
+
+def extract_features(rth: pd.DataFrame, feature_set: str = "compact64") -> Tuple[np.ndarray, list[str]]:
+    """Dispatch feature extractor by name ('compact64', 'full96', or 'raw40')."""
+    if feature_set == "compact64":
+        return extract_features_compact64(rth)
     if feature_set == "full96":
         return extract_features_full96(rth)
     if feature_set == "raw40":
         return extract_features_raw40(rth)
-    raise ValueError(f"Unknown feature_set='{feature_set}'. Expected 'full96' or 'raw40'.")
+    raise ValueError(
+        f"Unknown feature_set='{feature_set}'. Expected 'compact64', 'full96', or 'raw40'."
+    )

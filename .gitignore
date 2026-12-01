@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 cache/
+prepared/
 results/
 sources/
 checkpoints/baseline/

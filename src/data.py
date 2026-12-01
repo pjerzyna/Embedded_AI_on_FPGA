@@ -38,14 +38,18 @@ class DataConfig:
     data_dir: str = "data"
     cache_dir: str = "cache"
     symbols: Tuple[str, ...] = ("NVDA",)
-    feature_set: str = "full96"         # "full96" or "raw40"
+    feature_set: str = "compact64"      # "compact64", "full96", or "raw40"
     window_size: int = 10               # T = 10 ticks (per LOB-FPGA)
-    horizon: int = 100                  # H = 100 or H = 20
+    horizon: int = 20                   # H = 20 or H = 100
     alpha_spread: float = 0.15          # threshold multiplier on spread
     label_mode: str = "smooth"          # "smooth" (FI-2010 Eq.3) or "step"
     threshold_mode: str = "causal_ema"  # "causal_ema" (regime-adaptive, causal) or "train_mean"
-    val_ratio: float = 0.10             # last 10% of 2019-03-27 chronologically
-    warmup_ticks: int = 100             # skip initial rolling-window warmup ticks per RTH day
+    val_ratio: float = 0.15             # last 15% of 2019-03-27 chronologically
+    warmup_ticks: Optional[int] = None  # None -> auto (0 raw40, 10 compact64, 100 full96)
+    train_stride: int = 1               # subsample training anchors (e.g. 5 or 10 reduces overlap)
+    eval_stride: int = 1                # subsample val/test anchors (default 1 = full evaluation)
+    norm_mode: str = "train_zscore"     # "train_zscore", "causal_rolling", or "causal_expanding"
+    norm_window: int = 5000             # trailing tick window when norm_mode="causal_rolling"
     clip_z: Optional[float] = 10.0      # clip extreme Z-scores for numerical & INT8 stability
     use_cache: bool = True
 
@@ -183,6 +187,46 @@ def class_distribution(labels: np.ndarray, anchors: np.ndarray) -> Dict[str, flo
     }
 
 
+def _causal_normalize(
+    x: np.ndarray,
+    mode: str,
+    window: int = 5000,
+    clip_z: Optional[float] = 10.0,
+) -> np.ndarray:
+    """Strictly causal per-feature Z-score normalization (uses ONLY ticks <= t).
+
+    - mode == 'causal_rolling':   trailing window [max(0, t - window + 1) .. t]
+    - mode == 'causal_expanding': session prefix [0 .. t]
+    """
+    n, c = x.shape
+    x64 = x.astype(np.float64)
+    cs1 = np.empty((n + 1, c), dtype=np.float64)
+    cs2 = np.empty((n + 1, c), dtype=np.float64)
+    cs1[0] = 0.0
+    cs2[0] = 0.0
+    np.cumsum(x64, axis=0, out=cs1[1:])
+    np.cumsum(x64 * x64, axis=0, out=cs2[1:])
+
+    idx = np.arange(1, n + 1, dtype=np.int64)
+    if mode == "causal_rolling":
+        start = np.maximum(0, idx - int(window))
+    elif mode == "causal_expanding":
+        start = np.zeros(n, dtype=np.int64)
+    else:
+        raise ValueError(f"Unsupported causal norm mode='{mode}'")
+
+    counts = (idx - start)[:, None].astype(np.float64)
+    mean = (cs1[idx] - cs1[start]) / counts
+    ex2 = (cs2[idx] - cs2[start]) / counts
+    var = np.maximum(ex2 - mean * mean, 0.0)
+    std = np.where(var < 1e-10, 1.0, np.sqrt(var))
+
+    xn = ((x64 - mean) / std).astype(np.float32)
+    if clip_z is not None:
+        np.clip(xn, -clip_z, clip_z, out=xn)
+    return xn
+
+
 def build_datasets(cfg: DataConfig) -> Dict[str, object]:
     """Build leakage-controlled train, val, and test LOBWindowDatasets.
 
@@ -204,7 +248,15 @@ def build_datasets(cfg: DataConfig) -> Dict[str, object]:
     norm_stats: Dict[str, Dict[str, np.ndarray]] = {}
     feature_names: List[str] = []
     purge_gap = cfg.window_size + cfg.horizon
-    start_anchor = max(cfg.window_size - 1, cfg.warmup_ticks if cfg.feature_set == "full96" else 0)
+    if cfg.warmup_ticks is None:
+        auto_warmup = {"raw40": 0, "compact64": 10, "full96": 100}.get(cfg.feature_set, 0)
+        if cfg.norm_mode in ("causal_rolling", "causal_expanding"):
+            auto_warmup = max(auto_warmup, 500)
+    else:
+        auto_warmup = int(cfg.warmup_ticks)
+    start_anchor = max(cfg.window_size - 1, auto_warmup)
+    tr_stride = max(int(cfg.train_stride), 1)
+    ev_stride = max(int(cfg.eval_stride), 1)
 
     for sym in cfg.symbols:
         tr_raw = _load_or_build_day_cache(
@@ -249,26 +301,40 @@ def build_datasets(cfg: DataConfig) -> Dict[str, object]:
         y_tr_day = compute_labels(tr_raw["price_path"], cfg.horizon, thr_tr, cfg.label_mode)
         y_te_day = compute_labels(te_raw["price_path"], cfg.horizon, thr_te, cfg.label_mode)
 
-        # Fit per-stock Z-score STRICTLY on training rows [0 : train_end + 1]
-        x_tr_fit = tr_raw["features"][: train_end + 1].astype(np.float64)
-        mean = np.mean(x_tr_fit, axis=0)
-        std = np.std(x_tr_fit, axis=0)
-        std = np.where(std < EPS, 1.0, std)
-        norm_stats[sym] = {"mean": mean.astype(np.float32), "std": std.astype(np.float32)}
+        # Normalization (strictly leakage-free)
+        if cfg.norm_mode == "train_zscore":
+            # Fit per-stock Z-score STRICTLY on training rows [0 : train_end + 1]
+            x_tr_fit = tr_raw["features"][: train_end + 1].astype(np.float64)
+            mean = np.mean(x_tr_fit, axis=0)
+            std = np.std(x_tr_fit, axis=0)
+            std = np.where(std < EPS, 1.0, std)
+            norm_stats[sym] = {"mean": mean.astype(np.float32), "std": std.astype(np.float32)}
 
-        def _normalize(x: np.ndarray) -> np.ndarray:
-            xn = (x.astype(np.float32) - norm_stats[sym]["mean"]) / norm_stats[sym]["std"]
-            if cfg.clip_z is not None:
-                np.clip(xn, -cfg.clip_z, cfg.clip_z, out=xn)
-            return xn
+            def _normalize(x: np.ndarray) -> np.ndarray:
+                xn = (x.astype(np.float32) - norm_stats[sym]["mean"]) / norm_stats[sym]["std"]
+                if cfg.clip_z is not None:
+                    np.clip(xn, -cfg.clip_z, cfg.clip_z, out=xn)
+                return xn
 
-        x_tr_norm = _normalize(tr_raw["features"])
-        x_te_norm = _normalize(te_raw["features"])
+            x_tr_norm = _normalize(tr_raw["features"])
+            x_te_norm = _normalize(te_raw["features"])
+        elif cfg.norm_mode in ("causal_rolling", "causal_expanding"):
+            # Strictly causal per-session normalization (each tick t uses only <= t)
+            x_tr_norm = _causal_normalize(tr_raw["features"], cfg.norm_mode, cfg.norm_window, cfg.clip_z)
+            x_te_norm = _causal_normalize(te_raw["features"], cfg.norm_mode, cfg.norm_window, cfg.clip_z)
+            norm_stats[sym] = {
+                "mean": np.zeros(tr_raw["features"].shape[1], dtype=np.float32),
+                "std": np.ones(tr_raw["features"].shape[1], dtype=np.float32),
+            }
+        else:
+            raise ValueError(
+                f"Unknown norm_mode='{cfg.norm_mode}'. Expected 'train_zscore', 'causal_rolling', or 'causal_expanding'."
+            )
 
         # Slice train and val arrays independently so each Dataset owns only its split rows
         # Train uses rows [0 .. train_end]
         tr_slice_end = train_end + 1
-        tr_anchors = np.arange(start_anchor, train_end + 1, dtype=np.int64)
+        tr_anchors = np.arange(start_anchor, train_end + 1, tr_stride, dtype=np.int64)
         train_feats_list.append(x_tr_norm[:tr_slice_end])
         train_labels_list.append(y_tr_day[:tr_slice_end])
         train_anchors_list.append(tr_anchors + train_offset)
@@ -277,7 +343,9 @@ def build_datasets(cfg: DataConfig) -> Dict[str, object]:
         # Val uses rows [val_start - window_size + 1 .. tr_day_max_anchor]
         val_row_start = val_start - cfg.window_size + 1
         val_row_end = tr_day_max_anchor + 1
-        val_anchors_local = np.arange(val_start, tr_day_max_anchor + 1, dtype=np.int64) - val_row_start
+        val_anchors_local = (
+            np.arange(val_start, tr_day_max_anchor + 1, ev_stride, dtype=np.int64) - val_row_start
+        )
         val_feats_list.append(x_tr_norm[val_row_start:val_row_end])
         val_labels_list.append(y_tr_day[val_row_start:val_row_end])
         val_anchors_list.append(val_anchors_local + val_offset)
@@ -286,7 +354,7 @@ def build_datasets(cfg: DataConfig) -> Dict[str, object]:
         # Test uses rows [0 .. te_max_anchor]
         te_max_anchor = n_te_day - cfg.horizon - 1
         te_row_end = te_max_anchor + 1
-        te_anchors = np.arange(start_anchor, te_max_anchor + 1, dtype=np.int64)
+        te_anchors = np.arange(start_anchor, te_max_anchor + 1, ev_stride, dtype=np.int64)
         test_feats_list.append(x_te_norm[:te_row_end])
         test_labels_list.append(y_te_day[:te_row_end])
         test_anchors_list.append(te_anchors + test_offset)
@@ -315,6 +383,11 @@ def build_datasets(cfg: DataConfig) -> Dict[str, object]:
         "window_size": cfg.window_size,
         "horizon": cfg.horizon,
         "purge_gap": purge_gap,
+        "val_ratio": cfg.val_ratio,
+        "train_stride": tr_stride,
+        "eval_stride": ev_stride,
+        "norm_mode": cfg.norm_mode,
+        "norm_window": cfg.norm_window if cfg.norm_mode == "causal_rolling" else None,
         "label_mode": cfg.label_mode,
         "threshold_mode": cfg.threshold_mode,
         "alpha_spread": cfg.alpha_spread,

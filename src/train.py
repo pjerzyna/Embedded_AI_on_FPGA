@@ -77,7 +77,8 @@ def train_one_horizon(
     t_start = time.time()
 
     sym_tag = "all5" if len(symbols) == len(ALL_SYMBOLS) else "_".join(symbols)
-    run_name = f"cnn1d_{sym_tag}_{args.feature_set}_{args.threshold_mode}_H{horizon}"
+    extra_tag = f"_{args.run_tag}" if args.run_tag else ""
+    run_name = f"cnn1d_{sym_tag}_{args.feature_set}_{args.threshold_mode}_H{horizon}{extra_tag}"
     print("=" * 80)
     print(f"RUN: {run_name}  |  device={device}  |  seed={args.seed}")
     print("=" * 80)
@@ -94,6 +95,9 @@ def train_one_horizon(
         threshold_mode=args.threshold_mode,
         val_ratio=args.val_ratio,
         warmup_ticks=args.warmup_ticks,
+        train_stride=args.train_stride,
+        norm_mode=args.norm_mode,
+        norm_window=args.norm_window,
         clip_z=args.clip_z,
         use_cache=not args.no_cache,
     )
@@ -128,10 +132,22 @@ def train_one_horizon(
     n_params = model.count_parameters()
     print(f"Model: Residual1DCNN | params={n_params:,} (FP32={n_params*4/1024:.1f} KB, INT8~{n_params/1024:.1f} KB)")
 
+    class_weight_tensor = None
+    if args.class_weight != "none":
+        y_tr_active = bundle["train_ds"].labels[bundle["train_ds"].anchors]
+        counts = np.bincount(y_tr_active, minlength=3).astype(np.float64)
+        inv = counts.sum() / (3.0 * np.maximum(counts, 1.0))
+        if args.class_weight == "sqrt":
+            inv = np.sqrt(inv)
+        # Normalize so mean weight == 1.0
+        inv = inv / inv.mean()
+        class_weight_tensor = torch.tensor(inv, dtype=torch.float32, device=device)
+        print(f"Class weights ({args.class_weight}): {[round(float(w), 3) for w in inv]}")
+
     if args.loss == "focal":
-        criterion: nn.Module = FocalLoss(gamma=args.focal_gamma).to(device)
+        criterion: nn.Module = FocalLoss(gamma=args.focal_gamma, weight=class_weight_tensor).to(device)
     elif args.loss == "ce":
-        criterion = nn.CrossEntropyLoss().to(device)
+        criterion = nn.CrossEntropyLoss(weight=class_weight_tensor).to(device)
     else:
         raise ValueError(f"Unknown loss '{args.loss}'")
 
@@ -270,13 +286,21 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--results-dir", type=str, default="results")
     p.add_argument("--symbols", nargs="+", default=["NVDA"], help="Stock symbols or 'all'")
     p.add_argument("--horizons", nargs="+", type=int, default=[20, 100], help="Prediction horizons to run")
-    p.add_argument("--feature-set", type=str, default="full96", choices=["full96", "raw40"])
+    p.add_argument("--feature-set", type=str, default="compact64", choices=["compact64", "full96", "raw40"])
     p.add_argument("--window-size", type=int, default=10)
     p.add_argument("--alpha-spread", type=float, default=0.15)
     p.add_argument("--label-mode", type=str, default="smooth", choices=["smooth", "step"])
     p.add_argument("--threshold-mode", type=str, default="causal_ema", choices=["causal_ema", "train_mean"])
-    p.add_argument("--val-ratio", type=float, default=0.10)
-    p.add_argument("--warmup-ticks", type=int, default=100)
+    p.add_argument("--val-ratio", type=float, default=0.15)
+    p.add_argument("--warmup-ticks", type=int, default=None)
+    p.add_argument("--train-stride", type=int, default=1)
+    p.add_argument(
+        "--norm-mode",
+        type=str,
+        default="causal_rolling",
+        choices=["train_zscore", "causal_rolling", "causal_expanding"],
+    )
+    p.add_argument("--norm-window", type=int, default=5000)
     p.add_argument("--clip-z", type=float, default=10.0)
     p.add_argument("--no-cache", action="store_true")
 
@@ -289,6 +313,8 @@ def parse_args() -> argparse.Namespace:
     # Training hyperparameters
     p.add_argument("--loss", type=str, default="focal", choices=["focal", "ce"])
     p.add_argument("--focal-gamma", type=float, default=2.0)
+    p.add_argument("--class-weight", type=str, default="none", choices=["none", "sqrt", "balanced"])
+    p.add_argument("--run-tag", type=str, default="")
     p.add_argument("--batch-size", type=int, default=512)
     p.add_argument("--epochs", type=int, default=40)
     p.add_argument("--patience", type=int, default=10)
