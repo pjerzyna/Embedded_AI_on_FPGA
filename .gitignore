@@ -12,3 +12,10 @@ checkpoints/baseline/
 data/
 marcin/
 NOT_USED-BenchmarkDatasets/
+NOT_USED-random/
+
+# Vitis HLS / Vivado build outputs
+kv260_lob_*/
+vitis_hls.log
+*.jou
+*.log
