@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+cache/
+results/
+sources/
+checkpoints/baseline/
+.ipynb_checkpoints/
+
+
+# data
+data/
+NOT_USED-BenchmarkDatasets/
