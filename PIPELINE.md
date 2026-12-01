@@ -1,10 +1,13 @@
-# Protokół danych, cechy i zaimplementowany potok ML (Krok 1 — Baseline)
+# Protokół danych, cechy i zaimplementowany potok ML (Krok 1 — Baseline pod Kria KV260)
 
 ## 1. Horyzont predykcji `H`: `H = 20` vs `H = 100`
 
 **`H`** to liczba przyszłych ticków w arkuszu zleceń, z których wyznaczamy etykietę ruchu ceny (`0 = Down (-1)`, `1 = Neutral (0)`, `2 = Up (+1)`). W trybie `smooth` (Eq. 3 artykułu bazowego `LOB-FPGA`):
 
 $$\Delta m_H(t) = \frac{1}{H}\sum_{i=1}^{H} m(t+i) - m(t), \qquad y(t) = \begin{cases} 2\ (\text{Up}) & \Delta m_H(t) > \alpha(t) \\ 0\ (\text{Down}) & \Delta m_H(t) < -\alpha(t) \\ 1\ (\text{Neutral}) & |\Delta m_H(t)| \le \alpha(t) \end{cases}$$
+
+> **Dlaczego odejmujemy $m(t)$, a nie średnią z przeszłości $m_{\text{past}}$?**  
+> Symetryczna formuła $m_{\text{fut}} - m_{\text{past}} = (m_{\text{fut}} - m_t) + (m_t - m_{\text{past}})$ zaszywa w etykiecie znany już w chwili $t$ przeszły ruch ceny. Gdy model dostaje na wejściu cechy momentum/odchylenia od średniej kroczącej, powstaje **target leakage** (sztucznie zawyżone Macro-F1 ~`0.72` mimo braku realnej predykcji przyszłości). Formuła jednostronna $m_{\text{fut}} - m(t)$ eliminuje ten błąd.
 
 | Wariant | Charakterystyka na NASDAQ LOB | Balans klas (`all5` test) | Siła sygnału (`corr(OBI_1)`) | Decyzja |
 | :--- | :--- | :---: | :---: | :--- |
