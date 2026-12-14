@@ -16,6 +16,7 @@ NOT_USED-random/
 
 # Vitis HLS / Vivado build outputs
 kv260_lob_*/
+deploy_kv260/
 vitis_hls.log
 *.jou
 *.log

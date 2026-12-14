@@ -31,40 +31,51 @@ def benchmark_fpga_pl(bitstream: str, ip_name: str, x_u8: np.ndarray, ref_i8: np
 
     ol = Overlay(bitstream)
     ip = getattr(ol, ip_name)
-    reg_map = ip.register_map
 
-    # Vitis HLS s_axilite memory-mapped arrays: read base offsets from .hwh metadata
-    in_offset = ip.description["registers"]["Memory_in_window"]["address_offset"]
-    out_offset = ip.description["registers"]["Memory_out_logits"]["address_offset"]
+    # Vitis HLS s_axilite memory-mapped arrays: read base offsets from .hwh metadata (PYNQ 3.x)
+    regs = ol.ip_dict[ip_name].get("registers", {})
+    in_offset = regs.get("Memory_in_window", {}).get("address_offset", 0x400)
+    out_offset = regs.get("Memory_out_logits", {}).get("address_offset", 0x010)
+    in_word_idx = in_offset // 4
+    out_word_idx = out_offset // 4
+    mmio = ip.mmio.array  # direct uint32 mmap view (avoids Python ip.read/write wrapper overhead)
 
     n = len(x_u8)
-    lat_us = np.empty(n, dtype=np.float64)
+    lat_total_us = np.empty(n, dtype=np.float64)
+    lat_pl_us = np.empty(n, dtype=np.float64)
     exact_logits = 0
     exact_classes = 0
 
     # Pack 640 uint8 bytes -> 160 uint32 words for fast AXI4-Lite MMIO writes
     x_words = np.ascontiguousarray(x_u8).view(np.uint32)  # (N, 160)
 
+    # Warmup (1 inference to ensure caches / MMIO page tables are warm)
+    mmio[in_word_idx : in_word_idx + 160] = x_words[0]
+    mmio[0] = 1
+    while (mmio[0] & 2) == 0:
+        pass
+    _ = int(mmio[out_word_idx])
+
     for i in range(n):
         t0 = time.perf_counter_ns()
         # 1. Write 640-byte input window (160 x 32-bit words)
-        ip.mmio.array[in_offset // 4 : in_offset // 4 + 160] = x_words[i]
-        # 2. Start IP (AP_START = bit 0) and poll AP_DONE (bit 1)
-        ip.write(0x00, 0x01)
-        while (ip.read(0x00) & 0x02) == 0:
+        mmio[in_word_idx : in_word_idx + 160] = x_words[i]
+        # 2. Start IP (AP_START = bit 0) and poll AP_DONE (bit 1) directly via mmap
+        t_start = time.perf_counter_ns()
+        mmio[0] = 1
+        while (mmio[0] & 2) == 0:
             pass
-        # 3. Read 3 signed int8 logits packed in 1 x 32-bit word
-        raw_word = ip.read(out_offset)
+        t_done = time.perf_counter_ns()
+        # 3. Read 3 signed int8 logits packed in 1 x 32-bit word (overflow-safe uint8->int8 view)
+        raw_word = int(mmio[out_word_idx])
         dut = np.array(
-            [
-                np.int8(raw_word & 0xFF),
-                np.int8((raw_word >> 8) & 0xFF),
-                np.int8((raw_word >> 16) & 0xFF),
-            ],
-            dtype=np.int8,
-        )
+            [raw_word & 0xFF, (raw_word >> 8) & 0xFF, (raw_word >> 16) & 0xFF],
+            dtype=np.uint8,
+        ).view(np.int8)
         t1 = time.perf_counter_ns()
-        lat_us[i] = (t1 - t0) / 1e3
+
+        lat_total_us[i] = (t1 - t0) / 1e3
+        lat_pl_us[i] = (t_done - t_start) / 1e3
 
         if np.array_equal(dut, ref_i8[i]):
             exact_logits += 1
@@ -73,8 +84,9 @@ def benchmark_fpga_pl(bitstream: str, ip_name: str, x_u8: np.ndarray, ref_i8: np
 
     print(f"\n[FPGA PL — Kria KV260] Bit-exact logits: {exact_logits}/{n} ({100.0*exact_logits/n:.2f}%)")
     print(f"[FPGA PL — Kria KV260] Exact classes   : {exact_classes}/{n} ({100.0*exact_classes/n:.2f}%)")
-    _summarize_latency("Kria KV260 FPGA (PS+PL)", lat_us)
-    return lat_us
+    _summarize_latency("Kria KV260 PL (compute)", lat_pl_us)
+    _summarize_latency("Kria KV260 PS+PL (MMIO)", lat_total_us)
+    return lat_total_us
 
 
 def benchmark_arm_ps(onnx_path: str, n_iters: int = 1000) -> np.ndarray:

@@ -1,4 +1,4 @@
-# Potok danych, kompresja i akceleracja FPGA (Kroki 1–3 pod **Kria KV260**)
+# Potok danych, kompresja i wdrożenie na **Kria KV260** (Kroki 1–4)
 
 ## 1. Horyzont predykcji `H` i bezwyciekowa definicja etykiet
 
@@ -33,11 +33,16 @@ data/*.csv.gz (NASDAQ ITCH 5.0: 5 spółek × 2 dni: 2019-03-27, 2020-01-30)
   │     ├── PTQ vs QAT (INT16/8/6/4) + Banker's rounding + BitExact  [src/quantization.py, scripts/run_quantization_study.py]
   │     └── Modele porównawcze: CompactMLP (hls4ml), XGBoost (Conifer)[src/models/mlp.py, src/train_xgb.py, scripts/run_stage23_baselines.py]
   │
-  └─▶ [KROK 3: Vitis HLS & wdrożenie na Kria KV260 (XCK26)]
-        ├── Eksport wag C++: hls/weights/weights_{P0,P50,P75}_int8.h [src/quantization.py]
-        ├── Rdzeń HLS INT8 (LO-Arch / Mixed-Folding, AXI4-Lite CTRL) [hls/src/lob_inference.cpp, lob_arith.h]
-        ├── Weryfikacja bit-exact (1000 próbek 2020 -> 0 LSB błędu)  [hls/tb/generate_vectors.py, tb_lob_inference.cpp]
-        └── Synteza Vitis HLS + benchmark ARM PS vs FPGA PL (PYNQ)   [hls/scripts/run_hls.tcl, pynq_kv260_bench.py]
+  ├─▶ [KROK 3: Vitis HLS 2025.1 + Vivado 2025.1 Bitstream]
+  │     ├── Eksport wag C++: hls/weights/weights_{P0,P50,P75}_int8.h [src/quantization.py]
+  │     ├── Rdzeń HLS INT8 + workaround DSP48E2 18ns (BIND_OP fabric)[hls/src/lob_inference.cpp, lob_arith.h]
+  │     ├── Weryfikacja C-Sim (1000/1000) + C/RTL Co-Sim xsim (0 LSB)[hls/tb/tb_lob_inference.cpp, hls/scripts/run_hls.tcl]
+  │     └── Odtwarzalny Block Design + Post-Route Bitstream (.bit/.hwh)[hls/scripts/build_vivado_kv260.tcl]
+  │
+  └─▶ [KROK 4: Weryfikacja HIL i benchmark na fizycznej Kria KV260]
+        ├── Python PYNQ Overlay: 1000/1000 (0 LSB), 85.49 µs PS+PL   [hls/scripts/pynq_kv260_bench.py]
+        ├── Natywny C++ /dev/mem: 24.70 µs PL (p99 24.76 µs), 41.20 µs PS+PL [hls/tb/bench_kv260_cpp.cpp]
+        └── Baseline ARM Cortex-A53 PS (g++ -O3): 561.55 µs → 22.73× speedup PL / 13.63× PS+PL
 ```
 
 ---
@@ -66,7 +71,12 @@ data/*.csv.gz (NASDAQ ITCH 5.0: 5 spółek × 2 dni: 2019-03-27, 2020-01-30)
    * **Banker's rounding** (`round-half-to-even`, `FRAC_BITS = 24`) oraz dokładne dzielenie GAP przez `10` (Algorytm 1),
    * Selekcja modelu i finalna ewaluacja w **100% całkowitoliczbowym symulatorze `BitExactIntegerCNN`** (wyłączone TF32 na GPU).
 
-### Krok 3 — Akcelerator Vitis HLS (`hls/`)
-1. **6-stopniowy bezgałęziowy potok INT8 (`hls/src/lob_inference.cpp`):** fuzja `res_conv_b + res_add` oraz `conv3 + GAP` usuwa 2 bufory pośrednie; wszystkie wagi i aktywacje rezydują w on-chip BRAM/rejestrach (zero DDR4 = deterministyczna latencja, $\sigma = 0$).
-2. **Dwa tryby syntezy:** `ARCH_LO` (w pełni rozwinięte wewnętrzne MAC, `PIPELINE II=1`, szac. `~10–20 µs` na Kria KV260) oraz `ARCH_MIXED` (składanie cykliczne pod wielostrumieniowość).
-3. **Weryfikacja bit-exact (`hls/tb/tb_lob_inference.cpp`):** wszystkie 6 konfiguracji (`P0/P50/P75 × LO/MIXED`) przeszły test przeciwko `BitExactIntegerCNN` z wynikiem **`1000 / 1000` (`0 LSB` błędu)**.
+### Kroki 3–4 — Akcelerator Vitis HLS, Vivado Post-Route i weryfikacja na Kria KV260 (`hls/`)
+1. **6-stopniowy bezgałęziowy potok INT8 (`hls/src/lob_inference.cpp`):** fuzja `res_conv_b + res_add` oraz `conv3 + GAP` usuwa 2 bufory pośrednie; wszystkie wagi i aktywacje rezydują on-chip (zero DDR4 = `2 438` cykli = **`24.38 µs`** @ 100 MHz, $\sigma = 0$).
+2. **Obejście błędu Vitis HLS 2025.1 (`hls/src/lob_arith.h`):** użycie `#pragma HLS BIND_OP variable=prod op=mul impl=fabric` w `mul_acc_pos_mult` zapobiega wadliwemu mapowaniu 18-bitowego mnożnika bez znaku (`CONV1_M[23] = 137 372`) na 18-bitowy port *signed* bloku `DSP48E2` (`am_addmul_22s_22s_18ns`).
+3. **Weryfikacja wielopoziomowa (`0 LSB` na każdym etapie):** C++ `g++ -O3` (`1000/1000`), Vitis HLS C-Sim (`1000/1000`), Vitis HLS C/RTL Co-Sim `xsim` (`10/10`), Vivado Post-Route (`26 504` LUT / `22.63%`, `20 233` FF / `8.64%`, `548` DSP48E2 / `43.91%`, `1` RAMB36 / `0.69%`, `WNS = +1.012 ns`, `0.467 W` dynamicznie dla `lob_inference_0`) oraz **fizyczna Kria KV260 (`1000 / 1000`, `max |diff| = 0 LSB`)**.
+4. **Wyniki czasowe na fizycznym układzie SoC Kria KV260:**
+   * ARM Cortex-A53 PS (`g++ -O3` INT8): **`561.55 µs`** (mediana), `579.71 µs` (`p99`),
+   * FPGA PL (natywny C++ `/dev/mem` @ `0xA0000000`): **`24.70 µs`** (mediana), **`24.76 µs`** (`p99`, `p99/med = 1.002×`) — **`22.73×` szybciej** niż ARM PS,
+   * FPGA PS+PL (natywny C++ `/dev/mem` z pełnym zapisem 640 B AXI4-Lite): **`41.20 µs`** (mediana), **`41.45 µs`** (`p99`) — **`13.63×` szybciej** niż ARM PS, **`5.00×` / `15.22×` (p99) szybciej** niż RTX 3050,
+   * FPGA PS+PL (Python PYNQ Overlay): **`85.49 µs`** (mediana), `110.18 µs` (`p99`).

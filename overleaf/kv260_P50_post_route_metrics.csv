@@ -1,0 +1,115 @@
+category,metric,value,available,utilization_pct,unit,source
+metadata,board,Kria KV260 Vision AI Starter Kit SOM,,,,Vivado 2025.1
+metadata,device,xck26-sfvc784-2LV-c,,,,Vivado 2025.1
+metadata,model,Residual1DCNN_P50_32_64_32_QAT_INT8_ARCH_LO,,,,Vitis HLS 2025.1
+metadata,ip_revision,2114917048,,,,Vitis HLS 2025.1 (BIND_OP fix)
+metadata,parameters,21091,,,params,PyTorch / QAT
+metadata,macs,186500,,,MACs,PyTorch / QAT
+metadata,weight_memory_int8,20.6,,,KB,QAT INT8 export
+metadata,test_macro_f1_2020_01_30,0.4515,,,Macro-F1,BitExactIntegerCNN
+metadata,val_macro_f1_2019_03_27,0.5477,,,Macro-F1,BitExactIntegerCNN
+metadata,csim_bit_exact_matches,1000,1000,100.00,samples,Vitis HLS CSIM
+metadata,cosim_rtl_bit_exact_matches,10,10,100.00,samples,Vitis HLS C/RTL Co-Sim (xsim)
+metadata,on_board_bit_exact_logits,1000,1000,100.00,samples,Physical Kria KV260 (PYNQ & C++)
+metadata,on_board_exact_classes,1000,1000,100.00,samples,Physical Kria KV260 (PYNQ & C++)
+metadata,on_board_max_abs_diff,0,,,LSB,Physical Kria KV260 (PYNQ & C++)
+hls_estimate,clock_target,10.000,,,ns,Vitis HLS 2025.1
+hls_estimate,clock_estimated,6.408,,,ns,Vitis HLS 2025.1
+hls_estimate,latency_cycles,2438,,,cycles,Vitis HLS 2025.1
+hls_estimate,latency_us,24.380,,,us,Vitis HLS 2025.1
+hls_estimate,interval_cycles,2439,,,cycles,Vitis HLS 2025.1
+hls_estimate,lut,55456,117120,47.35,LUT,Vitis HLS 2025.1
+hls_estimate,ff,28651,234240,12.23,FF,Vitis HLS 2025.1
+hls_estimate,dsp48e2,354,1248,28.37,DSP,Vitis HLS 2025.1
+hls_estimate,bram_18k,3,288,1.04,BRAM_18K,Vitis HLS 2025.1
+hls_estimate,uram,0,64,0.00,URAM,Vitis HLS 2025.1
+hls_layer_latency,preprocess_input,6.420,,,us,Vitis HLS 2025.1
+hls_layer_latency,conv_layer1,3.270,,,us,Vitis HLS 2025.1
+hls_layer_latency,res_conv_a_layer,3.270,,,us,Vitis HLS 2025.1
+hls_layer_latency,res_conv_b_and_add,3.290,,,us,Vitis HLS 2025.1
+hls_layer_latency,conv3_and_gap,7.500,,,us,Vitis HLS 2025.1
+hls_layer_latency,fc_classifier,0.520,,,us,Vitis HLS 2025.1
+vivado_utilization,clb_luts,26504,117120,22.63,LUT,Vivado Post-Route
+vivado_utilization,lut_as_logic,26350,117120,22.50,LUT,Vivado Post-Route
+vivado_utilization,lut_as_shift_register,154,57600,0.27,LUT,Vivado Post-Route
+vivado_utilization,clb_registers_ff,20233,234240,8.64,FF,Vivado Post-Route
+vivado_utilization,latches,0,234240,0.00,Latch,Vivado Post-Route
+vivado_utilization,carry8,861,14640,5.88,CARRY8,Vivado Post-Route
+vivado_utilization,dsp48e2,548,1248,43.91,DSP,Vivado Post-Route
+vivado_utilization,bram_tile_ramb36,1,144,0.69,RAMB36,Vivado Post-Route
+vivado_utilization,bram_ramb18,0,288,0.00,RAMB18,Vivado Post-Route
+vivado_utilization,uram,0,64,0.00,URAM,Vivado Post-Route
+vivado_timing,clock_freq_mhz,100.000,,,MHz,Vivado Post-Route
+vivado_timing,clock_period_ns,10.000,,,ns,Vivado Post-Route
+vivado_timing,wns_ns,1.012,,,ns,Vivado Post-Route
+vivado_timing,tns_ns,0.000,,,ns,Vivado Post-Route
+vivado_timing,tns_failing_endpoints,0,106407,0.00,endpoints,Vivado Post-Route
+vivado_timing,whs_ns,0.014,,,ns,Vivado Post-Route
+vivado_timing,ths_ns,0.000,,,ns,Vivado Post-Route
+vivado_timing,wpws_ns,3.500,,,ns,Vivado Post-Route
+vivado_timing,fmax_estimated_mhz,111.26,,,MHz,Derived (1000/(10-WNS))
+vivado_power,total_on_chip_power_w,3.190,,,W,Vivado Post-Route
+vivado_power,dynamic_total_w,2.887,,,W,Vivado Post-Route
+vivado_power,device_static_pl_w,0.303,,,W,Vivado Post-Route
+vivado_power,ps8_zynq_arm_w,2.415,,,W,Vivado Post-Route
+vivado_power,lob_inference_ip_dynamic_w,0.467,,,W,Vivado Post-Route
+vivado_power,axi_smc_dynamic_w,0.004,,,W,Vivado Post-Route
+vivado_power,pl_dynamic_total_w,0.471,,,W,Vivado Post-Route
+vivado_power,pl_total_dynamic_plus_static_w,0.774,,,W,Vivado Post-Route
+vivado_power,pl_clocks_w,0.038,,,W,Vivado Post-Route
+vivado_power,pl_clb_logic_w,0.087,,,W,Vivado Post-Route
+vivado_power,pl_signals_w,0.143,,,W,Vivado Post-Route
+vivado_power,pl_dsp_w,0.203,,,W,Vivado Post-Route
+vivado_power,junction_temperature_c,32.4,,,C,Vivado Post-Route
+vivado_power,energy_per_inference_ip_dynamic_uj,11.39,,,uJ,Derived (0.467W * 24.38us)
+vivado_power,energy_per_inference_pl_total_uj,18.87,,,uJ,Derived (0.774W * 24.38us)
+on_board_kv260,pl_clock_measured_mhz,99.999,,,MHz,Physical Kria KV260 (Clocks.fclk0_mhz)
+on_board_kv260,arm_ps_cpp_mean_us,563.05,,,us,Physical Kria KV260 (ARM Cortex-A53 g++ -O3)
+on_board_kv260,arm_ps_cpp_median_us,561.55,,,us,Physical Kria KV260 (ARM Cortex-A53 g++ -O3)
+on_board_kv260,arm_ps_cpp_p95_us,569.74,,,us,Physical Kria KV260 (ARM Cortex-A53 g++ -O3)
+on_board_kv260,arm_ps_cpp_p99_us,579.71,,,us,Physical Kria KV260 (ARM Cortex-A53 g++ -O3)
+on_board_kv260,arm_ps_cpp_std_us,6.17,,,us,Physical Kria KV260 (ARM Cortex-A53 g++ -O3)
+on_board_kv260,cpp_pl_compute_mean_us,24.76,,,us,Physical Kria KV260 (C++ /dev/mem)
+on_board_kv260,cpp_pl_compute_median_us,24.70,,,us,Physical Kria KV260 (C++ /dev/mem)
+on_board_kv260,cpp_pl_compute_p95_us,24.72,,,us,Physical Kria KV260 (C++ /dev/mem)
+on_board_kv260,cpp_pl_compute_p99_us,24.76,,,us,Physical Kria KV260 (C++ /dev/mem)
+on_board_kv260,cpp_pl_compute_std_us,1.59,,,us,Physical Kria KV260 (C++ /dev/mem)
+on_board_kv260,cpp_ps_pl_mmio_mean_us,41.28,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+on_board_kv260,cpp_ps_pl_mmio_median_us,41.20,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+on_board_kv260,cpp_ps_pl_mmio_p95_us,41.24,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+on_board_kv260,cpp_ps_pl_mmio_p99_us,41.45,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+on_board_kv260,cpp_ps_pl_mmio_std_us,1.66,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+on_board_kv260,pynq_pl_compute_mean_us,51.55,,,us,Physical Kria KV260 (Python MMIO poll)
+on_board_kv260,pynq_pl_compute_median_us,51.11,,,us,Physical Kria KV260 (Python MMIO poll)
+on_board_kv260,pynq_pl_compute_p95_us,52.84,,,us,Physical Kria KV260 (Python MMIO poll)
+on_board_kv260,pynq_pl_compute_p99_us,64.99,,,us,Physical Kria KV260 (Python MMIO poll)
+on_board_kv260,pynq_pl_compute_std_us,2.88,,,us,Physical Kria KV260 (Python MMIO poll)
+on_board_kv260,pynq_ps_pl_mmio_mean_us,86.35,,,us,Physical Kria KV260 (Python end-to-end)
+on_board_kv260,pynq_ps_pl_mmio_median_us,85.49,,,us,Physical Kria KV260 (Python end-to-end)
+on_board_kv260,pynq_ps_pl_mmio_p95_us,88.48,,,us,Physical Kria KV260 (Python end-to-end)
+on_board_kv260,pynq_ps_pl_mmio_p99_us,110.18,,,us,Physical Kria KV260 (Python end-to-end)
+on_board_kv260,pynq_ps_pl_mmio_std_us,4.82,,,us,Physical Kria KV260 (Python end-to-end)
+latency_comparison_batch1,fpga_pl_hw_deterministic_us,24.38,,,us,Post-Route 100MHz (2438 cycles)
+latency_comparison_batch1,fpga_kv260_cpp_pl_median_us,24.70,,,us,Physical Kria KV260 (C++ /dev/mem)
+latency_comparison_batch1,fpga_kv260_cpp_pl_p99_us,24.76,,,us,Physical Kria KV260 (C++ /dev/mem)
+latency_comparison_batch1,fpga_kv260_cpp_ps_pl_median_us,41.20,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+latency_comparison_batch1,fpga_kv260_cpp_ps_pl_p99_us,41.45,,,us,Physical Kria KV260 (C++ /dev/mem end-to-end)
+latency_comparison_batch1,fpga_kv260_pynq_ps_pl_median_us,85.49,,,us,Physical Kria KV260 (Python end-to-end)
+latency_comparison_batch1,fpga_kv260_pynq_ps_pl_p99_us,110.18,,,us,Physical Kria KV260 (Python end-to-end)
+latency_comparison_batch1,arm_cortex_a53_ps_cpp_median_us,561.55,,,us,Physical Kria KV260 (ARM PS C++ -O3)
+latency_comparison_batch1,arm_cortex_a53_ps_cpp_p99_us,579.71,,,us,Physical Kria KV260 (ARM PS C++ -O3)
+latency_comparison_batch1,pytorch_gpu_rtx3050_median_us,206.18,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,pytorch_gpu_rtx3050_p99_us,630.96,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,pytorch_gpu_rtx3050_std_us,72.59,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,pytorch_cpu_host_median_us,194.78,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,pytorch_cpu_host_p99_us,384.48,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,onnxruntime_cpu_host_median_us,32.56,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,onnxruntime_cpu_host_p99_us,35.77,,,us,Host Benchmark (batch=1)
+latency_comparison_batch1,speedup_fpga_pl_vs_arm_ps_median,22.73,,,x,Physical Kria KV260 (561.55 / 24.70)
+latency_comparison_batch1,speedup_fpga_pspl_cpp_vs_arm_ps_median,13.63,,,x,Physical Kria KV260 (561.55 / 41.20)
+latency_comparison_batch1,speedup_fpga_pl_vs_gpu_median,8.35,,,x,Measured (206.18 / 24.70)
+latency_comparison_batch1,speedup_fpga_pl_vs_gpu_p99,25.48,,,x,Measured (630.96 / 24.76)
+latency_comparison_batch1,speedup_fpga_pspl_cpp_vs_gpu_median,5.00,,,x,Measured (206.18 / 41.20)
+latency_comparison_batch1,speedup_fpga_pspl_cpp_vs_gpu_p99,15.22,,,x,Measured (630.96 / 41.45)
+latency_comparison_batch1,speedup_fpga_pynq_pspl_vs_gpu_median,2.41,,,x,Measured (206.18 / 85.49)
+latency_comparison_batch1,speedup_fpga_pynq_pspl_vs_gpu_p99,5.73,,,x,Measured (630.96 / 110.18)
